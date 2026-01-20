@@ -27,6 +27,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Check if user is logged in
     if (typeof window !== 'undefined') {
       const storedUser = localStorage.getItem('user');
+      const storedToken = localStorage.getItem('token');
+
       if (storedUser) {
         try {
           setUser(JSON.parse(storedUser));
@@ -36,6 +38,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           localStorage.removeItem('token');
         }
       }
+
+      // Explicitly restore token to axios instance
+      if (storedToken) {
+        authAPI.setToken(storedToken);
+      }
+
       setLoading(false);
     }
   }, []);
@@ -43,11 +51,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (email: string, password: string) => {
     try {
       const response = await authAPI.login(email, password);
-      if (response.user) {
-        setUser(response.user);
-      } else if (response.data?.user) {
-        setUser(response.data.user);
+
+      const user = response.user ?? response.data?.user;
+      const token = response.token ?? response.data?.token;
+
+      if (!user || !token) {
+        throw new Error('Login gagal: token atau user tidak ditemukan');
       }
+
+      localStorage.setItem('user', JSON.stringify(user));
+      localStorage.setItem('token', token);
+
+      authAPI.setToken(token);
+      setUser(user);
+
     } catch (error: any) {
       console.error('Login error:', error);
       // Handle different error formats
@@ -72,10 +89,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const logout = async () => {
+const logout = async () => {
+  try {
     await authAPI.logout();
+  } catch (e) {
+    console.warn('Logout error ignored:', e);
+  } finally {
+    localStorage.removeItem('user');
+    localStorage.removeItem('token');
+    authAPI.clearToken();
     setUser(null);
-  };
+  }
+};
+
 
   return (
     <AuthContext.Provider

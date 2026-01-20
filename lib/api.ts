@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 // Base URL untuk Laravel API - sesuaikan dengan URL Laravel Anda
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 
 // Buat instance axios dengan konfigurasi default
 const api = axios.create({
@@ -13,12 +13,23 @@ const api = axios.create({
   withCredentials: true, // Penting untuk Sanctum
 });
 
-// Interceptor untuk menambahkan token jika ada
+// Helper untuk set/clear token global
+const setToken = (token: string) => {
+  if (token) {
+    api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+  }
+};
+
+const clearToken = () => {
+  delete api.defaults.headers.common['Authorization'];
+};
+
+// Interceptor untuk menambahkan token jika ada (backup logic)
 api.interceptors.request.use(
   (config) => {
     if (typeof window !== 'undefined') {
       const token = localStorage.getItem('token');
-      if (token) {
+      if (token && !config.headers.Authorization) {
         config.headers.Authorization = `Bearer ${token}`;
       }
     }
@@ -33,46 +44,50 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    // Handle 401 Unauthorized globally
     if (error.response?.status === 401) {
-      // Unauthorized - clear token dan redirect ke login
       if (typeof window !== 'undefined') {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
-        window.location.href = '/login';
+        clearToken();
+        // Opsional: Redirect ke login hanya jika bukan di halaman login
+        if (window.location.pathname !== '/login') {
+          window.location.href = '/login';
+        }
       }
     }
     return Promise.reject(error);
   }
 );
 
-// Auth API
+// Auth API wrapper to export standard methods + helpers
 export const authAPI = {
+  // Expose helpers
+  setToken,
+  clearToken,
+
   login: async (email: string, password: string) => {
+    // CSRF Cookie (Sanctum) - optional but recommended for SPA
+    // await api.get('/sanctum/csrf-cookie').catch(() => {}); 
+
     const response = await api.post('/login', { email, password });
-    if (response.data.token) {
-      localStorage.setItem('token', response.data.token);
-      localStorage.setItem('user', JSON.stringify(response.data.user));
-    }
     return response.data;
   },
+
   logout: async () => {
     try {
       await api.post('/logout');
     } catch (error) {
-      console.error('Logout error:', error);
-    } finally {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      // Ignore error status on logout (idempotent)
+      console.warn('Logout server request failed, continuing client cleanup.', error);
     }
   },
+
   register: async (name: string, email: string, password: string) => {
     const response = await api.post('/register', { name, email, password });
-    if (response.data.token) {
-      localStorage.setItem('token', response.data.token);
-      localStorage.setItem('user', JSON.stringify(response.data.user));
-    }
     return response.data;
   },
+
   getUser: async () => {
     const response = await api.get('/user');
     return response.data;
